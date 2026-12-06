@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.0.0] - 2026-12-06
+
+
+### Bugfix
+
+- *(ci)* Release missing the build step
+
+- *(prune)* Report failures in the notification email
+
+
+### Other
+
+- Match the puppet-portage workflows and toolchain
+
+- Merge pull request #9 from pdemonaco-iac/prune_exit_code
+
+fix(prune)!: report failures by email; match the puppet-portage CI
+
+
 ## [1.2.0] - 2026-06-21
 
 
