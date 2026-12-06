@@ -185,8 +185,8 @@ rm "${LOCK_FILE}"
       it 'adds the mail block' do
         is_expected.to contain_file("prune-script_#{title}").with_content(
           %r!# Notify someone about what happened
-LOG_PARSER="[$]{SCRIPT_DIR}/log_summary.sh"
 RC="[$][?]"
+LOG_PARSER="[$]{SCRIPT_DIR}/log_summary.sh"
 MESSAGE=""
 case "[$]{RC}" in
   0\)
@@ -327,6 +327,22 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
           ).that_requires("File[prune-script_#{title}]")
         end
       end
+    end
+  end
+
+  context 'with an email recipient' do
+    before(:each) do
+      params.merge!(
+        schedules: { 'daily-prune' => { cron_entry: { hour: '0' } } },
+        keep_ranges: [{ interval: 0, min_age: 30 }],
+        email_recipient: 'me@example.com',
+      )
+    end
+
+    it 'captures the exit code before running anything else' do
+      is_expected.to contain_file("prune-script_#{title}").with_content(
+        %r{-threads 1 >"\$\{LOG_FILE\}" 2>&1\n\n# Notify someone about what happened\nRC="\$\?"\n},
+      )
     end
   end
 end
