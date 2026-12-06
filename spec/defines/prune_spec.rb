@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require 'spec_helper'
 
 describe 'duplicacy::prune' do
@@ -18,7 +20,7 @@ describe 'duplicacy::prune' do
 
   # Missing keep
   context 'Missing keep range' do
-    before(:each) do
+    before do
       params.merge!(
         schedules: {
           'daily-prune' => {
@@ -35,7 +37,7 @@ describe 'duplicacy::prune' do
   end
 
   context 'simple daily prune' do
-    before(:each) do
+    before do
       params.merge!(
         schedules: {
           'daily-prune' => {
@@ -173,7 +175,7 @@ rm "${LOCK_FILE}"
     end
 
     context 'Validate mail commands' do
-      before(:each) do
+      before do
         params.merge!(
           email_recipient: 'user@example.com',
         )
@@ -224,7 +226,7 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
     end
 
     context 'Enable Exhaustive Mode' do
-      before(:each) do
+      before do
         params.merge!(
           exhaustive: true,
         )
@@ -245,11 +247,11 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
     end
 
     context 'Check the tag list option' do
-      before(:each) do
+      before do
         params.merge!(
-          backup_tags: [
-            'daily',
-            'hourly',
+          backup_tags: %w[
+            daily
+            hourly
           ],
         )
       end
@@ -269,7 +271,7 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
     end
 
     context 'alternate storage name with all options' do
-      before(:each) do
+      before do
         params.merge!(
           schedules: {
             'daily-prune' => {
@@ -291,9 +293,9 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
             { interval: 0, min_age: 30 },
             { interval: 7, min_age: 7 },
           ],
-          backup_tags: [
-            'daily',
-            'hourly',
+          backup_tags: %w[
+            daily
+            hourly
           ],
           exhaustive: true,
           email_recipient: 'user@example.com',
@@ -331,7 +333,7 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
   end
 
   context 'with an email recipient' do
-    before(:each) do
+    before do
       params.merge!(
         schedules: { 'daily-prune' => { cron_entry: { hour: '0' } } },
         keep_ranges: [{ interval: 0, min_age: 30 }],

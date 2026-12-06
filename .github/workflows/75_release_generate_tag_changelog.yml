@@ -7,9 +7,41 @@ on:
       - master
 
 jobs:
+  # A merge that leaves metadata.json's version unchanged (its tag already
+  # exists) is not a release: skip tagging instead of failing.
+  check:
+    name: 75 - Release - Check for new version
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Determine release version
+        id: version
+        run: |
+          version="$(jq -r '.version' metadata.json)"
+          if [ -z "${version}" ] || [ "${version}" = "null" ]; then
+            echo "Unable to determine version from metadata.json" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${version}" >/dev/null; then
+            echo "Tag ${version} already exists; skipping release"
+            echo "release=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "release=true" >> "${GITHUB_OUTPUT}"
+          fi
+
   release:
     name: 75 - Release - Generate Tag & Changelog
-    if: github.event.pull_request.merged == true
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -21,7 +53,7 @@ jobs:
       # protected branch without satisfying the required status checks.
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -35,15 +67,12 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
 
-      - name: Determine release version
+      - name: Set release version
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          version="$(jq -r '.version' metadata.json)"
-          if [ -z "${version}" ] || [ "${version}" = "null" ]; then
-            echo "Unable to determine version from metadata.json" >&2
-            exit 1
-          fi
-          echo "RELEASE_VERSION=${version}" >> "${GITHUB_ENV}"
-          echo "RELEASE_TAG=${version}" >> "${GITHUB_ENV}"
+          echo "RELEASE_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "RELEASE_TAG=${VERSION}" >> "${GITHUB_ENV}"
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
@@ -53,7 +82,7 @@ jobs:
       - name: Install release dependencies
         run: |
           bundle config set --local without 'system_tests'
-          bundle config set --local with 'development release_prep'
+          bundle config set --local with 'development release_prep release'
           bundle install --jobs 4 --retry 3
 
       - name: Configure git identity
@@ -93,22 +122,9 @@ jobs:
           fi
           git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_VERSION}"
 
+      # The tag is pushed with the App token, so it triggers the
+      # "80 - Release - Publish to Puppet Forge" workflow.
       - name: Push changes and tag
         run: |
           git push origin "HEAD:${TARGET_BRANCH}"
           git push origin "${RELEASE_TAG}"
-
-      - name: Install PDK
-        run: gem install pdk
-
-      # Temporary, uncommitted edit: runs after the push above so it is never
-      # committed. It only affects the working tree that pdk builds into the
-      # release tarball, so the published README badges reference the tag.
-      - name: Point README badges at release tag (not committed)
-        run: |
-          sed -i "s#\(check-runs/[^?)]*\)/master#\1/${RELEASE_TAG}#g" README.md
-
-      - name: Build and publish module to Puppet Forge
-        env:
-          PDK_FORGE_TOKEN: ${{ secrets.PUPPET_FORGE_PUBLISH_API }}
-        run: pdk build && pdk release publish --force

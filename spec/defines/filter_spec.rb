@@ -52,6 +52,7 @@ describe 'duplicacy::filter' do
     it 'creates rule 0' do
       is_expected.to contain_file_line('rule_0').that_requires('File[/my/backup/dir/.duplicacy/filters]')
     end
+
     it 'creates rule 1' do
       is_expected.to contain_file_line('rule_1').that_requires(['File[/my/backup/dir/.duplicacy/filters]', 'File_line[rule_0]'])
     end

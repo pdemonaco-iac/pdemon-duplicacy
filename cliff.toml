@@ -29,6 +29,7 @@ split_commits = false
 
 commit_parsers = [
   { message = "^chore\\(changelog\\)", skip = true },
+  { message = "^chore\\(release\\)", skip = true },
   { message = "^docs\\(reference\\)", skip = true },
   { message = "^feat", group = "Feature" },
   { message = "^fix", group = "Bugfix" },

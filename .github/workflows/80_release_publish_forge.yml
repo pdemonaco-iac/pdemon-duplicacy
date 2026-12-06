@@ -1,0 +1,61 @@
+name: 80 - Release - Publish to Puppet Forge
+
+on:
+  # Release tags are pushed by workflow 75 with a GitHub App token, which
+  # (unlike GITHUB_TOKEN) triggers this workflow.
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  # Manual retry for an existing release tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish (e.g. 0.1.0)'
+        required: true
+        type: string
+
+env:
+  BUNDLE_WITHOUT: development:test:system_tests
+
+jobs:
+  publish:
+    name: 80 - Release - Publish to Puppet Forge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+
+      - name: Verify tag matches metadata.json
+        run: |
+          version="$(jq -r '.version' metadata.json)"
+          if [ "${version}" != "${RELEASE_TAG}" ]; then
+            echo "Tag ${RELEASE_TAG} does not match metadata.json version ${version}" >&2
+            exit 1
+          fi
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+
+      # Uncommitted edit: only affects the working tree that rake module:build
+      # packages, so the published README badges reference the tag.
+      - name: Point README badges at release tag
+        run: |
+          sed -i "s#\(check-runs/[^?)]*\)/master#\1/${RELEASE_TAG}#g" README.md
+
+      - name: Build and publish module to Puppet Forge
+        env:
+          BLACKSMITH_FORGE_API_KEY: ${{ secrets.PUPPET_FORGE_PUBLISH_API }}
+        run: |
+          BLACKSMITH_FORGE_USERNAME="$(jq -r '.name | split("-")[0]' metadata.json)"
+          export BLACKSMITH_FORGE_USERNAME
+          bundle exec rake module:build
+          bundle exec rake module:push

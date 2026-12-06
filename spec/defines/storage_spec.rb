@@ -1,8 +1,10 @@
+# frozen_string_literal: true
+
 require 'spec_helper'
 
 describe 'duplicacy::storage' do
   # Test that unsupported characters cause an error
-  context 'valid using default values' do
+  context 'password with unsupported characters' do
     let(:title) { 'my-repo_default' }
     let(:params) do
       {
@@ -40,10 +42,10 @@ describe 'duplicacy::storage' do
       }
     end
 
-    it { is_expected.to compile.with_all_deps }
+    let(:base_command) { 'duplicacy add' }
+    let(:log_dir) { '.duplicacy/puppet/logs' }
 
-    log_dir = '.duplicacy/puppet/logs'
-    base_command = 'duplicacy add'
+    it { is_expected.to compile.with_all_deps }
 
     # Validate the command
     it {
@@ -109,10 +111,10 @@ export DUPLICACY_OTHER_BUCKET_B2_KEY="my-app-key"
     end
 
     # Ensure it compiles
-    it { is_expected.to compile.with_all_deps }
+    let(:base_command) { 'duplicacy init -e' }
+    let(:log_dir) { '.duplicacy/puppet/logs' }
 
-    log_dir = '.duplicacy/puppet/logs'
-    base_command = 'duplicacy init -e'
+    it { is_expected.to compile.with_all_deps }
 
     # Validate the command
     it {
@@ -130,6 +132,7 @@ export DUPLICACY_OTHER_BUCKET_B2_KEY="my-app-key"
 
     # There should be a file
     it { is_expected.to have_file_resource_count(1) }
+
     it {
       is_expected.to contain_file('env_my-repo_default').with(
         ensure: 'file',
@@ -174,12 +177,12 @@ export DUPLICACY_PASSWORD="secret-sauce"
     end
 
     # Ensure it compiles
+    let(:base_command) { 'duplicacy init -e -iterations 32768 -c 4194304 -max 16777216 -min 1048576' }
+    let(:log_dir) { '.duplicacy/puppet/logs' }
+
     it 'compiles' do
       is_expected.to compile.with_all_deps
     end
-
-    log_dir = '.duplicacy/puppet/logs'
-    base_command = 'duplicacy init -e -iterations 32768 -c 4194304 -max 16777216 -min 1048576'
 
     it 'builds a valid command' do
       is_expected.to contain_exec('init_my-repo').with(
@@ -220,10 +223,10 @@ export DUPLICACY_PASSWORD="secret-sauce"
     end
 
     # Ensure it compiles
-    it { is_expected.to compile.with_all_deps }
+    let(:base_command) { 'duplicacy init -e -c 8388608 -max 33554432 -min 2097152' }
+    let(:log_dir) { '.duplicacy/puppet/logs' }
 
-    log_dir = '.duplicacy/puppet/logs'
-    base_command = 'duplicacy init -e -c 8388608 -max 33554432 -min 2097152'
+    it { is_expected.to compile.with_all_deps }
 
     # Validate the command
     it {

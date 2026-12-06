@@ -145,11 +145,11 @@ define duplicacy::repository (
     require => File["${pref_dir}/puppet"],
     ;
     "${pref_dir}/puppet/logs":
-      ;
+    ;
     "${pref_dir}/puppet/locks":
-      ;
+    ;
     "${pref_dir}/puppet/scripts":
-      ;
+    ;
   }
 
   # Create the log parsing script
