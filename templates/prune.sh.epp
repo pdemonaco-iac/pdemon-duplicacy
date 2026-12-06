@@ -108,8 +108,8 @@ if $exhaustive { -%>
 <% if $email_recipient { -%>
 
 # Notify someone about what happened
-LOG_PARSER="${SCRIPT_DIR}/log_summary.sh"
 RC="$?"
+LOG_PARSER="${SCRIPT_DIR}/log_summary.sh"
 MESSAGE=""
 case "${RC}" in
   0)

@@ -1,6 +1,6 @@
 # duplicacy
 
-[![CI](https://img.shields.io/github/check-runs/pdemonaco-iac/pdemon-duplicacy/master?style=flat-square)](https://github.com/pdemonaco-iac/pdemon-duplicacy/actions/workflows/20_pdk.yml)
+[![CI](https://img.shields.io/github/check-runs/pdemonaco-iac/pdemon-duplicacy/master?style=flat-square)](https://github.com/pdemonaco-iac/pdemon-duplicacy/actions/workflows/20_lint-and-unit.yml)
 [![Puppet Forge](https://img.shields.io/puppetforge/v/pdemon/duplicacy.svg?style=flat-square)](https://forge.puppetlabs.com/pdemon/duplicacy)
 
 #### Table of Contents
@@ -151,7 +151,7 @@ duplicacy::repos:
               minute: '0'
               hour: '0'
         keep_ranges:
-          - interval: 0 
+          - interval: 0
             min_age: 365
           - interval: 30
             min_age: 180

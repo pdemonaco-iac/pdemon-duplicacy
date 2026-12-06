@@ -1,6 +1,6 @@
 {
   "name": "pdemon-duplicacy",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "author": "Phil DeMonaco",
   "summary": "Module to manage duplicacy backups.",
   "license": "MIT",
@@ -33,8 +33,8 @@
   ],
   "requirements": [
     {
-      "name": "puppet",
-      "version_requirement": ">= 6.21.0 < 9.0.0"
+      "name": "openvox",
+      "version_requirement": ">= 8.0.0 < 10.0.0"
     }
   ],
   "tags": [

@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require 'spec_helper'
 
 describe 'duplicacy::repository' do
@@ -190,6 +192,7 @@ describe 'duplicacy::repository' do
 
     # Default storage repo
     it { is_expected.to have_duplicacy__storage_resource_count(2) }
+
     it {
       is_expected.to contain_duplicacy__storage('my-repo_default').with(
         storage_name: 'default',

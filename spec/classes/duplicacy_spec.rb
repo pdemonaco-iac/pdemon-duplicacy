@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require 'spec_helper'
 require 'deep_merge'
 
@@ -71,7 +73,7 @@ describe 'duplicacy' do
       package_list = if os.include?('gentoo')
                        ['app-backup/duplicacy-bin', 'mail-client/mutt']
                      else
-                       ['duplicacy', 'mutt']
+                       %w[duplicacy mutt]
                      end
       package_list.each do |package|
         it "installs #{package}" do

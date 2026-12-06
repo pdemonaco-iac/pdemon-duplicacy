@@ -113,11 +113,15 @@ Data type: `String`
 
 Package or list of packages needed to install duplicacy on this host.
 
+Default value: `'duplicacy'`
+
 ##### <a name="-duplicacy--mail_package_name"></a>`mail_package_name`
 
 Data type: `String`
 
 Package or list of packages needed to send email from this host.
+
+Default value: `'mutt'`
 
 ##### <a name="-duplicacy--local_repos"></a>`local_repos`
 
@@ -299,7 +303,7 @@ wiki](https://github.com/gilbertchen/duplicacy/wiki/Include-Exclude-Patterns).
 
 #### Examples
 
-##### 
+#####
 
 ```puppet
 duplicacy::filter { 'my-repo_filters':
@@ -974,4 +978,3 @@ Struct[url        => Duplicacy::B2Url,
 Possible storage target types
 
 Alias of `Variant[Duplicacy::StorageTargetB2]`
-
