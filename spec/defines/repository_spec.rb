@@ -306,4 +306,32 @@ describe 'duplicacy::repository' do
       ).that_requires('Duplicacy::Storage[my-repo_default]')
     end
   end
+
+  context 'with systemd schedules' do
+    let(:facts) { { service_provider: 'systemd' } }
+    let(:params) do
+      {
+        repo_path: '/my/backup/dir',
+        storage_targets: {
+          'default' => {
+            target: { 'url' => 'b2://my-bucket', 'b2_id' => 'my-id', 'b2_app_key' => 'my-key' },
+          },
+        },
+        backup_schedules: {
+          'daily-0130' => { storage_name: 'default', scheduler: 'systemd', timer_entry: { on_calendar: 'daily' } },
+        },
+        prune_schedules: {
+          'retain-all-30d' => {
+            scheduler: 'systemd',
+            schedules: { 'daily-prune' => { timer_entry: { on_calendar: 'weekly' } } },
+            keep_ranges: [{ interval: 0, min_age: 30 }],
+          },
+        },
+      }
+    end
+
+    it { is_expected.to compile.with_all_deps }
+    it { is_expected.to contain_service('duplicacy-backup-my-repo_default_daily-0130.timer') }
+    it { is_expected.to contain_service('duplicacy-prune-my-repo_retain-all-30d-daily-prune.timer') }
+  end
 end

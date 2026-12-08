@@ -70,7 +70,7 @@
 #
 # @param user
 #   The name of the user who owns this repository for a given server. This user
-#   will also run the cron jobs for that system. Defaults to 'root'.
+#   will also run the scheduled jobs for that system. Defaults to 'root'.
 # 
 # @param storage_targets
 #   A hash of duplicacy::storage types against which this repo should be

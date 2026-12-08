@@ -2,5 +2,6 @@
 type Duplicacy::PruneScheduleEntry = Struct[
   Optional[repo_id]      => Duplicacy::SnapshotID,
   Optional[storage_name] => String,
-  cron_entry             => Duplicacy::ScheduleEntry,
+  Optional[cron_entry]   => Duplicacy::ScheduleEntry,
+  Optional[timer_entry]  => Duplicacy::TimerEntry,
 ]

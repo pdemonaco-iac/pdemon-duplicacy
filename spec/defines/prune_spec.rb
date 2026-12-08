@@ -356,4 +356,51 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
       )
     end
   end
+
+  context 'with the systemd scheduler' do
+    let(:facts) { { service_provider: 'systemd' } }
+    let(:params) do
+      super().merge(
+        scheduler: 'systemd',
+        schedules: {
+          'daily-prune' => { timer_entry: { on_calendar: 'daily' } },
+          'daily-prune-other' => { repo_id: 'other-repo', storage_name: 'alt', timer_entry: { on_calendar: 'weekly' } },
+        },
+        keep_ranges: [{ interval: 0, min_age: 30 }],
+      )
+    end
+
+    it { is_expected.to compile.with_all_deps }
+
+    {
+      'daily-prune' => %w[daily my-repo default],
+      'daily-prune-other' => %w[weekly other-repo alt],
+    }.each do |schedule, (on_calendar, repo_id, storage)|
+      it "creates a timer and removes the cron entry for #{schedule}" do
+        unit = "duplicacy-prune-#{title}-#{schedule}"
+        puppet_dir = '/backup/dir/.duplicacy/puppet'
+        is_expected.to contain_file("/etc/systemd/system/#{unit}.service").with_content(
+          %r{^ExecStart=/bin/bash "#{puppet_dir}/scripts/prune_#{title}.sh" "-i" "#{repo_id}" "-s" "#{storage}"$},
+        )
+        is_expected.to contain_file("/etc/systemd/system/#{unit}.timer").with_content(%r{^OnCalendar=#{on_calendar}$})
+        is_expected.to contain_duplicacy__job(unit).that_requires("File[prune-script_#{title}]")
+        is_expected.to contain_duplicacy__timer(unit).with_user('root')
+        is_expected.to contain_exec("#{unit} daemon-reload").with_refreshonly(true)
+        is_expected.to contain_service("#{unit}.timer").with(ensure: 'running', enable: true)
+        is_expected.to contain_cron("prune-cron_#{title}_#{schedule}").with_ensure('absent')
+      end
+    end
+
+    context 'when the host does not run systemd' do
+      let(:facts) { { service_provider: 'openrc' } }
+
+      it { is_expected.to compile.and_raise_error(%r{requires a host running systemd}) }
+    end
+
+    context 'with the cron scheduler and no cron entry' do
+      let(:params) { super().merge(scheduler: 'cron') }
+
+      it { is_expected.to compile.and_raise_error(%r{Schedule daily-prune missing cron entry!}) }
+    end
+  end
 end

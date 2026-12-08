@@ -28,9 +28,11 @@ This module impacts three main areas:
 
 By default, an attempt will be made to install the duplicacy package and a simple smtp client `mutt`. These parameters should be defaulted in via the module's hiera data, however, this only applies to supported OSs. See [limitations](#limitations) for detail.
 
-#### 2 - Crontab Entries
+#### 2 - Crontab Entries or Systemd Timers
 
 If a backup schedule or prune schedule is configured this will result in the creation of crontab entries for either `root` or the user specified for the target repository.
+
+Schedules which set `scheduler` to `systemd` create a `duplicacy-*.service` and `duplicacy-*.timer` pair in `/etc/systemd/system` instead. See [catching up on missed runs](#catching-up-on-missed-runs).
 
 #### 3 - Configuration
 
@@ -38,7 +40,7 @@ Each repository you define and include on a machine via `duplicacy::local_repos`
 
 In addition to scripts, that directory will contain a few useful files
 
-* `.duplicacy/puppet/locks` - whenever a job is executing for this repository against a storage backend it will create a lock file matching that repo.
+* `.duplicacy/puppet/locks` - while a job is executing for this repository against a storage backend it holds a lock (`flock`) on the file matching that storage. The file stays in place afterwards and names the last job to run.
 * `.duplicacy/puppet/logs` - contains log files for each job run against this repository. By default these are retained for 5 weeks
 * `.duplicacy/puppet/scripts` - contains an environment file for each storage defined against this repository as well as a backup/prune script for each scheduled job
 
@@ -171,6 +173,35 @@ machines to cause the repo to be instantiated.
 duplicacy::local_repos:
   - "root-home_%{trusted.certname}"
 ```
+
+### Catching Up on Missed Runs
+
+Cron skips a job if the machine is asleep or powered off at the scheduled time. On laptops and other machines which aren't always on, use the `systemd` scheduler. A missed job starts as soon as the machine is back up.
+
+```yaml
+    backup_schedules:
+      daily-2000:
+        storage_name: 'default'
+        scheduler: 'systemd'
+        timer_entry:
+          on_calendar: '*-*-* 20:00:00'
+          randomized_delay: '5m'
+    prune_schedules:
+      7d-9w:
+        scheduler: 'systemd'
+        schedules:
+          weekly_prune:
+            timer_entry:
+              on_calendar: 'Sun *-*-* 12:00:00'
+        keep_ranges:
+          - interval: 0
+            min_age: 365
+```
+
+* `on_calendar` uses the [systemd.time](https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html) calendar event format. Check an expression with `systemd-analyze calendar '<expression>'`.
+* Jobs wait for the network at boot, but not after resuming from suspend. A `randomized_delay` makes it likely, though not certain, that the network is back first. It needs systemd 229 or newer, so RHEL 7 ignores it.
+* Timer jobs wait while another job for the same repository and storage is running. Cron jobs abort instead.
+* Changing `scheduler` in either direction removes the old crontab entry or timer. Deleting a schedule from the configuration doesn't: remove its crontab entry or units by hand.
 
 ## Limitations
 

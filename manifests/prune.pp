@@ -1,6 +1,7 @@
 # This define handles the creation of a single backup schedule for the target
 # repository / storage combination. The schedule is carried out via a cron
-# object and a script which is stored in the $pref_dir/puppet/scripts/
+# object or systemd timer and a script which is stored in the
+# $pref_dir/puppet/scripts/
 #
 # @summary Generates a script & schedules it given the specified parameters
 #
@@ -70,16 +71,26 @@
 #   Typically this is `${repo_path}/.duplicacy` however the application can
 #   support alternate paths.
 #
-# @param schedules
-#   Each entry in this parameter has two mandatory components:
-#   * `repo_id` - ID of the snapshot to be pruned. Note that this can be any
-#     repository which uses the same storage backend and credentials.
-#   * `cron_entry` - argument to the cron resource type, however,
-#    several parameters are overridden directly. In particular, *user* and
-#    *command* cannot be specified via remote arguments. For more detail see the
-#    (https://puppet.com/docs/puppet/5.5/types/cron.html).
+# @param scheduler
+#   How the prunes are launched:
+#   * `cron` - an entry in the user's crontab. Runs missed while the host is
+#     asleep or powered off are skipped.
+#   * `systemd` - a systemd timer. A missed run starts once the host is back.
 #
-#   Additionally, the following optional parameter can be included 
+#   Changing this removes whatever the other scheduler had in place.
+#
+# @param schedules
+#   Each entry in this parameter can contain the following:
+#   * `repo_id` - ID of the snapshot to be pruned. Note that this can be any
+#     repository which uses the same storage backend and credentials. Defaults
+#     to `default_id`.
+#   * `cron_entry` - required by the `cron` scheduler. This is an argument to
+#     the cron resource type, however, several parameters are overridden
+#     directly. In particular, *user* and *command* cannot be specified via
+#     remote arguments. For more detail see the
+#     (https://puppet.com/docs/puppet/5.5/types/cron.html).
+#   * `timer_entry` - required by the `systemd` scheduler, see
+#     `duplicacy::backup` for its contents.
 #   * `storage_name` - Name of this particular storage backend as 
 #     referenced by duplicacy for this specific repository. Note that the 
 #     backend named 'default' is the primary.
@@ -117,6 +128,7 @@ define duplicacy::prune (
   String[1] $default_id,
   String[1] $user,
   Hash[String, Duplicacy::PruneScheduleEntry] $schedules = {},
+  Duplicacy::Scheduler $scheduler                        = 'cron',
   Boolean $exhaustive                                    = false,
   String $pref_dir                                       = "${repo_path}/.duplicacy",
   Array[Duplicacy::KeepRange] $keep_ranges               = [],
@@ -160,7 +172,7 @@ define duplicacy::prune (
 
   # Schedule the corresponding jobs
   $schedules.each |$schedule_name, $schedule| {
-    unless('cron_entry' in $schedule) {
+    if $scheduler == 'cron' and !('cron_entry' in $schedule) {
       fail("Schedule ${schedule_name} missing cron entry!")
     }
     if 'repo_id' in $schedule {
@@ -173,14 +185,15 @@ define duplicacy::prune (
     } else {
       $storage_name = 'default'
     }
-    $cron_entry = $schedule['cron_entry']
 
-    cron { "prune-cron_${name}_${schedule_name}":
-      ensure  => present,
-      command => "${script_file} -i ${repo_id} -s ${storage_name}",
-      user    => $user,
-      require => File["prune-script_${name}"],
-      *       => $cron_entry,
+    duplicacy::job { "duplicacy-prune-${name}-${schedule_name}":
+      scheduler   => $scheduler,
+      cron_title  => "prune-cron_${name}_${schedule_name}",
+      user        => $user,
+      command     => [$script_file, '-i', $repo_id, '-s', $storage_name],
+      cron_entry  => $schedule['cron_entry'],
+      timer_entry => $schedule['timer_entry'],
+      require     => File["prune-script_${name}"],
     }
   }
 }
