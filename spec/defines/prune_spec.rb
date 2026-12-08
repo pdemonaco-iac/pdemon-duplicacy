@@ -100,14 +100,21 @@ function echoerr()
 #==== Check for locks and aquire
 function acquire_backup_lock()
 {
-  # Abort if locked!
-  if [ -e "${LOCK_FILE}" ]
+  # The kernel drops this lock when the job ends, however that happens. The file
+  # itself is never removed, its presence does not mean the storage is locked.
+  exec 9>>"${LOCK_FILE}" || exit 1
+
+  # Timer jobs wait for their turn, all others abort if locked!
+  if [ "${DUPLICACY_LOCK_WAIT}" = true ]
+  then
+    flock 9 || exit 1
+  elif ! flock -n 9
   then
     echoerr "${0}: ${STORAGE_NAME} is locked!"
-  # Otherwise capture backup name & PID
-  else
-    echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
   fi
+
+  # Capture backup name & PID
+  echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
 }
 
 #==== Parse Arguments
@@ -166,9 +173,10 @@ duplicacy -log -background prune \
   -storage "${STORAGE_NAME}" \
   -keep 0:30 \
   -threads 2 >"${LOG_FILE}" 2>&1
+RC="$?"
 
-# Release the lock
-rm "${LOCK_FILE}"
+# Report the result, this also releases the lock
+exit "${RC}"
 ',
         ],
       )
@@ -186,8 +194,9 @@ rm "${LOCK_FILE}"
       # Check for the mail block
       it 'adds the mail block' do
         is_expected.to contain_file("prune-script_#{title}").with_content(
-          %r!# Notify someone about what happened
-RC="[$][?]"
+          %r!^RC="[$][?]"
+
+# Notify someone about what happened
 LOG_PARSER="[$]{SCRIPT_DIR}/log_summary.sh"
 MESSAGE=""
 case "[$]{RC}" in
@@ -220,7 +229,7 @@ case "[$]{RC}" in
     MESSAGE="Return code - [$]{RC}[.] See attached log[.]"
     ;;
 esac
-echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@example[.]com -a "[$]{LOG_FILE}"$!m,
+echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@example[.]com -a "[$]{LOG_FILE}" 9>&-$!m,
         )
       end
     end
@@ -343,7 +352,7 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
 
     it 'captures the exit code before running anything else' do
       is_expected.to contain_file("prune-script_#{title}").with_content(
-        %r{-threads 1 >"\$\{LOG_FILE\}" 2>&1\n\n# Notify someone about what happened\nRC="\$\?"\n},
+        %r{-threads 1 >"\$\{LOG_FILE\}" 2>&1\nRC="\$\?"\n},
       )
     end
   end

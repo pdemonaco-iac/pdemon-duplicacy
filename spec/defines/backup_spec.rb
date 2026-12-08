@@ -96,15 +96,22 @@ LOG_PARSER="${SCRIPT_DIR}/log_summary.sh"
 #==== Check for locks and aquire
 acquire_backup_lock()
 {
-  # Abort if locked!
-  if [ -e "${LOCK_FILE}" ]
+  # The kernel drops this lock when the job ends, however that happens. The file
+  # itself is never removed, its presence does not mean the storage is locked.
+  exec 9>>"${LOCK_FILE}" || exit 1
+
+  # Timer jobs wait for their turn, all others abort if locked!
+  if [ "${DUPLICACY_LOCK_WAIT}" = true ]
+  then
+    flock 9 || exit 1
+  elif ! flock -n 9
   then
     echo "${STORAGE_NAME} is locked!" >&2
     exit 1
-  # Otherwise capture backup name & PID
-  else
-    echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
   fi
+
+  # Capture backup name & PID
+  echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
 }
 
 #==== Main Routine
@@ -121,9 +128,10 @@ cd "${REPO_DIR}" || exit 1
 # Execute the backup
 duplicacy -log -background backup \
   -threads 1 >"${LOG_FILE}" 2>&1
+RC="$?"
 
-# Release the lock
-rm "${LOCK_FILE}"
+# Report the result, this also releases the lock
+exit "${RC}"
 ',
         ],
       )
@@ -160,8 +168,9 @@ rm "${LOCK_FILE}"
     # Check for the mail block
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!# Notify someone about what happened
-RC="[$][?]"
+        %r!^RC="[$][?]"
+
+# Notify someone about what happened
 MESSAGE=""
 case "[$]{RC}" in
   0\)
@@ -203,10 +212,10 @@ esac
 
 if \[ "[$]{INCLUDE_LOG}" = true \]; then
   echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy Backup [$]{JOB_NAME} - [$]{STATUS}" \\
-    user@example.com -a "[$]{LOG_FILE}"
+    user@example.com -a "[$]{LOG_FILE}" 9>&-
 else
   echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy Backup [$]{JOB_NAME} - [$]{STATUS}" \\
-    user@example.com
+    user@example.com 9>&-
 fi$!m,
       )
     }
