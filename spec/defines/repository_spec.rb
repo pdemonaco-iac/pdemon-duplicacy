@@ -75,6 +75,31 @@ describe 'duplicacy::repository' do
   end
 
   # One valid storage with filters
+  context 'owned by a user other than root' do
+    let(:params) do
+      {
+        repo_path: '/my/backup/dir',
+        user: 'batman',
+        storage_targets: {
+          'default' => {
+            target: { 'url' => 'b2://my-bucket', 'b2_id' => 'my-id', 'b2_app_key' => 'my-key' },
+          },
+        },
+      }
+    end
+
+    it { is_expected.to compile.with_all_deps }
+
+    it 'takes over files left by an earlier owner before initializing' do
+      is_expected.to contain_exec('duplicacy-chown_my-repo').with(
+        command: ['chown', '-R', '-h', 'batman:batman', '/my/backup/dir/.duplicacy'],
+        onlyif: "find '/my/backup/dir/.duplicacy' ! -user 'batman' -print -quit | grep -q . || " \
+                "find '/my/backup/dir/.duplicacy' ! -group 'batman' -print -quit | grep -q .",
+      ).that_requires('File[/my/backup/dir/.duplicacy]')
+      is_expected.to contain_duplicacy__storage('my-repo_default').that_requires('Exec[duplicacy-chown_my-repo]')
+    end
+  end
+
   context 'single valid storage with filters' do
     let(:params) do
       {
