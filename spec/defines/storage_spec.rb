@@ -54,9 +54,11 @@ describe 'duplicacy::storage' do
     #{params['repo_path']}/#{log_dir}/my-repo_init.log},
         cwd: params['repo_path'],
         path: '/usr/local/sbin:/usr/local/bin:/usr/bin:/bin',
+        user: params['user'],
         environment: [
           "DUPLICACY_OTHER_BUCKET_B2_ID=#{params['target']['b2_id']}",
           "DUPLICACY_OTHER_BUCKET_B2_KEY=#{params['target']['b2_app_key']}",
+          'DBUS_SESSION_BUS_ADDRESS=disabled:',
         ],
       )
     }
@@ -84,7 +86,7 @@ export DUPLICACY_OTHER_BUCKET_B2_KEY="my-app-key"
       is_expected.to contain_exec('add_my-repo_other_bucket').with(
         onlyif: [
           'test -f /my/super/safe/data/.duplicacy/preferences',
-          'test 0 -eq $(sed -e \'s/"//g\' "/my/super/safe/data/duplicacy/preferences" | awk \'/name/ {print $2}\' | grep "other_bucket" | wc -l)',
+          'test 0 -eq $(sed -e \'s/"//g\' "/my/super/safe/data/.duplicacy/preferences" | awk \'/name/ {print $2}\' | grep "other_bucket" | wc -l)',
         ],
       )
     }
@@ -122,10 +124,12 @@ export DUPLICACY_OTHER_BUCKET_B2_KEY="my-app-key"
         command: %r{#{base_command} my-repo b2://test-storage > \
     #{params['repo_path']}/#{log_dir}/my-repo_init.log},
         cwd: params['repo_path'],
+        user: params['user'],
         environment: [
           "DUPLICACY_PASSWORD=#{params['encryption']['password']}",
           "DUPLICACY_B2_ID=#{params['target']['b2_id']}",
           "DUPLICACY_B2_KEY=#{params['target']['b2_app_key']}",
+          'DBUS_SESSION_BUS_ADDRESS=disabled:',
         ],
       )
     }
@@ -190,10 +194,12 @@ export DUPLICACY_PASSWORD="secret-sauce"
     #{params['repo_path']}/#{log_dir}/#{params['repo_id']}_init.log",
         cwd: params['repo_path'],
         path: '/usr/local/sbin:/usr/local/bin:/usr/bin:/bin',
+        user: params['user'],
         environment: [
           "DUPLICACY_PASSWORD=#{params['encryption']['password']}",
           "DUPLICACY_B2_ID=#{params['target']['b2_id']}",
           "DUPLICACY_B2_KEY=#{params['target']['b2_app_key']}",
+          'DBUS_SESSION_BUS_ADDRESS=disabled:',
         ],
       )
     end
@@ -235,10 +241,12 @@ export DUPLICACY_PASSWORD="secret-sauce"
     #{params['repo_path']}/#{log_dir}/my-repo_init.log",
         cwd: params['repo_path'],
         path: '/usr/local/sbin:/usr/local/bin:/usr/bin:/bin',
+        user: params['user'],
         environment: [
           "DUPLICACY_PASSWORD=#{params['encryption']['password']}",
           "DUPLICACY_B2_ID=#{params['target']['b2_id']}",
           "DUPLICACY_B2_KEY=#{params['target']['b2_app_key']}",
+          'DBUS_SESSION_BUS_ADDRESS=disabled:',
         ],
       )
     }

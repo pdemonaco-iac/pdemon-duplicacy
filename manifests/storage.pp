@@ -194,8 +194,9 @@ define duplicacy::storage (
   $cmd_log_args = " > \
     ${repo_path}/.duplicacy/puppet/logs/${repo_id}_init.log"
 
-  # Load environment
-  $env = $env_encryption + $env_storage
+  # Load environment. Without a session bus, duplicacy's keyring lookup starts
+  # one, and as a user other than root it hangs on root's HOME.
+  $env = $env_encryption + $env_storage + ['DBUS_SESSION_BUS_ADDRESS=disabled:']
 
   # Initialize the storage for this repository
   if $env_prefix =~ /DUPLICACY$/ {
@@ -207,6 +208,7 @@ define duplicacy::storage (
       cwd         => $repo_path,
       creates     => "${repo_path}/.duplicacy/preferences",
       environment => $env,
+      user        => $user,
     }
   } else {
     $cmd_base = 'duplicacy add'
@@ -215,7 +217,7 @@ define duplicacy::storage (
     # Build the test command to check if the storage has already been added to
     # the preferences file
     $test_storage_presence = @("EOT"/L$)
-      test 0 -eq $(sed -e 's/"//g' "${repo_path}/duplicacy/preferences" | \
+      test 0 -eq $(sed -e 's/"//g' "${repo_path}/.duplicacy/preferences" | \
       awk '/name/ {print \$2}' | \
       grep "${storage_name}" | wc -l)
       |-EOT
@@ -224,6 +226,7 @@ define duplicacy::storage (
       path        => '/usr/local/sbin:/usr/local/bin:/usr/bin:/bin',
       cwd         => $repo_path,
       environment => $env,
+      user        => $user,
       onlyif      => [
         "test -f ${repo_path}/.duplicacy/preferences",
         $test_storage_presence,
