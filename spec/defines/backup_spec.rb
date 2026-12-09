@@ -77,6 +77,9 @@ describe 'duplicacy::backup' do
           '#!/bin/sh
 #==== Constants
 PATH="/usr/local/sbin:/usr/local/bin:/usr/bin:/bin"
+# Without a session bus, the duplicacy keyring lookup starts a dbus-daemon which
+# outlives the job, or hangs if HOME is unreadable
+export DBUS_SESSION_BUS_ADDRESS="disabled:"
 STORAGE_NAME="default"
 JOB_NAME="my-repo_default_daily-0130"
 TIMESTAMP=$(date +%Y-%m-%d_%H%M%S)
