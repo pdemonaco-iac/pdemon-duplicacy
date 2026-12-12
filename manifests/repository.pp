@@ -70,7 +70,7 @@
 #
 # @param user
 #   The name of the user who owns this repository for a given server. This user
-#   will also run the cron jobs for that system. Defaults to 'root'.
+#   will also run the scheduled jobs for that system. Defaults to 'root'.
 # 
 # @param storage_targets
 #   A hash of duplicacy::storage types against which this repo should be
@@ -136,6 +136,15 @@ define duplicacy::repository (
     require => File[$pref_dir],
   }
 
+  # Files left by an earlier owner, such as root before `user` changed, stop the
+  # jobs from reading the preferences or writing the cache and logs
+  exec { "duplicacy-chown_${repo_id}":
+    command => ['chown', '-R', '-h', "${user}:${user}", $pref_dir],
+    onlyif  => "find '${pref_dir}' ! -user '${user}' -print -quit | grep -q . || find '${pref_dir}' ! -group '${user}' -print -quit | grep -q .",
+    path    => '/usr/local/sbin:/usr/local/bin:/usr/bin:/bin',
+    require => File[$pref_dir],
+  }
+
   # Create Subdirectories
   file { default:
     ensure  => directory,
@@ -171,7 +180,10 @@ define duplicacy::repository (
     repo_id      => $repo_id,
     repo_path    => $repo_path,
     user         => $user,
-    require      => File["${pref_dir}/puppet"],
+    require      => [
+      File["${pref_dir}/puppet"],
+      Exec["duplicacy-chown_${repo_id}"],
+    ],
     *            => $default_params,
   }
 

@@ -11,6 +11,9 @@
 #!/bin/sh
 #==== Constants
 PATH="/usr/local/sbin:/usr/local/bin:/usr/bin:/bin"
+# Without a session bus, the duplicacy keyring lookup starts a dbus-daemon which
+# outlives the job, or hangs if HOME is unreadable
+export DBUS_SESSION_BUS_ADDRESS="disabled:"
 STORAGE_NAME="<%= $storage_name %>"
 JOB_NAME="<%= $backup_name %>"
 TIMESTAMP=$(date +%Y-%m-%d_%H%M%S)
@@ -30,15 +33,41 @@ LOG_PARSER="${SCRIPT_DIR}/log_summary.sh"
 #==== Check for locks and aquire
 acquire_backup_lock()
 {
-  # Abort if locked!
-  if [ -e "${LOCK_FILE}" ]
+  # The kernel drops this lock when the job ends, however that happens. The file
+  # itself is never removed, its presence does not mean the storage is locked.
+  exec 9>>"${LOCK_FILE}" || exit 1
+
+  # Timer jobs wait for their turn, all others abort if locked!
+  if [ "${DUPLICACY_LOCK_WAIT}" = true ]
+  then
+    flock 9 || exit 1
+  elif ! flock -n 9
   then
     echo "${STORAGE_NAME} is locked!" >&2
     exit 1
-  # Otherwise capture backup name & PID
-  else
-    echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
   fi
+
+  # Capture backup name & PID
+  echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
+}
+
+#==== Run duplicacy, its output goes to the log
+run_backup()
+{
+  duplicacy -log -background backup \
+<% if $hash_mode { -%>
+    -hash \
+<% } -%>
+<% if $limit_rate { -%>
+    -limit-rate <%= $limit_rate %> \
+<% } -%>
+<% if $storage_name != 'default' { -%>
+    -storage <%= $storage_name %> \
+<% } -%>
+<% if $backup_tag { -%>
+    -t <%= $backup_tag %> \
+<% } -%>
+    -threads <%= $threads %> >"${LOG_FILE}" 2>&1
 }
 
 #==== Main Routine
@@ -52,25 +81,27 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute the backup
-duplicacy -log -background backup \
-<% if $hash_mode { -%>
-  -hash \
-<% } -%>
-<% if $limit_rate { -%>
-  -limit-rate <%= $limit_rate %> \
-<% } -%>
-<% if $storage_name != 'default' { -%>
-  -storage <%= $storage_name %> \
-<% } -%>
-<% if $backup_tag { -%>
-  -t <%= $backup_tag %> \
-<% } -%>
-  -threads <%= $threads %> >"${LOG_FILE}" 2>&1
+# Execute the backup. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_backup
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
+
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
 <% if $email_recipient { -%>
 
 # Notify someone about what happened
-RC="$?"
 MESSAGE=""
 case "${RC}" in
   0)
@@ -112,12 +143,12 @@ esac
 
 if [ "${INCLUDE_LOG}" = true ]; then
   echo "${MESSAGE}" | mutt -s "Duplicacy Backup ${JOB_NAME} - ${STATUS}" \
-    <%= $email_recipient %> -a "${LOG_FILE}"
+    <%= $email_recipient %> -a "${LOG_FILE}" 9>&-
 else
   echo "${MESSAGE}" | mutt -s "Duplicacy Backup ${JOB_NAME} - ${STATUS}" \
-    <%= $email_recipient %>
+    <%= $email_recipient %> 9>&-
 fi
 <% } -%>
 
-# Release the lock
-rm "${LOCK_FILE}"
+# Report the result, this also releases the lock
+exit "${RC}"

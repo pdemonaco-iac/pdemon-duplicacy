@@ -81,6 +81,9 @@ describe 'duplicacy::prune' do
           '#!/bin/bash
 #==== Constants
 PATH="/usr/local/sbin:/usr/local/bin:/usr/bin:/bin"
+# Without a session bus, the duplicacy keyring lookup starts a dbus-daemon which
+# outlives the job, or hangs if HOME is unreadable
+export DBUS_SESSION_BUS_ADDRESS="disabled:"
 TIMESTAMP=$(date +%Y-%m-%d_%H%M%S)
 
 # Paths
@@ -100,14 +103,21 @@ function echoerr()
 #==== Check for locks and aquire
 function acquire_backup_lock()
 {
-  # Abort if locked!
-  if [ -e "${LOCK_FILE}" ]
+  # The kernel drops this lock when the job ends, however that happens. The file
+  # itself is never removed, its presence does not mean the storage is locked.
+  exec 9>>"${LOCK_FILE}" || exit 1
+
+  # Timer jobs wait for their turn, all others abort if locked!
+  if [ "${DUPLICACY_LOCK_WAIT}" = true ]
+  then
+    flock 9 || exit 1
+  elif ! flock -n 9
   then
     echoerr "${0}: ${STORAGE_NAME} is locked!"
-  # Otherwise capture backup name & PID
-  else
-    echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
   fi
+
+  # Capture backup name & PID
+  echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
 }
 
 #==== Parse Arguments
@@ -145,6 +155,16 @@ function parse_arguments()
   LOG_FILE="${LOG_DIR}/${JOB_NAME}_${TIMESTAMP}.log"
 }
 
+#==== Run duplicacy, its output goes to the log
+run_prune()
+{
+  duplicacy -log -background prune \
+    -id "${REPO_ID}" \
+    -storage "${STORAGE_NAME}" \
+    -keep 0:30 \
+    -threads 2 >"${LOG_FILE}" 2>&1
+}
+
 #==== Main Routine
 
 # Record the parameters
@@ -160,15 +180,27 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute
-duplicacy -log -background prune \
-  -id "${REPO_ID}" \
-  -storage "${STORAGE_NAME}" \
-  -keep 0:30 \
-  -threads 2 >"${LOG_FILE}" 2>&1
+# Execute the prune. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_prune
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
 
-# Release the lock
-rm "${LOCK_FILE}"
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
+
+# Report the result, this also releases the lock
+exit "${RC}"
 ',
         ],
       )
@@ -186,8 +218,9 @@ rm "${LOCK_FILE}"
       # Check for the mail block
       it 'adds the mail block' do
         is_expected.to contain_file("prune-script_#{title}").with_content(
-          %r!# Notify someone about what happened
-RC="[$][?]"
+          %r!^done
+
+# Notify someone about what happened
 LOG_PARSER="[$]{SCRIPT_DIR}/log_summary.sh"
 MESSAGE=""
 case "[$]{RC}" in
@@ -220,7 +253,7 @@ case "[$]{RC}" in
     MESSAGE="Return code - [$]{RC}[.] See attached log[.]"
     ;;
 esac
-echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@example[.]com -a "[$]{LOG_FILE}"$!m,
+echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@example[.]com -a "[$]{LOG_FILE}" 9>&-$!m,
         )
       end
     end
@@ -238,11 +271,11 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
       it 'must contain the exhaustive statement' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
         expect(content).to match(%r{duplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -exhaustive \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -exhaustive \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
     end
 
@@ -261,12 +294,12 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
       it 'must contain both provided tag options' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
         expect(content).to match(%r{duplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -t daily \\\n})
-        expect(content).to match(%r{\n  -t hourly \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -t daily \\\n})
+        expect(content).to match(%r{\n    -t hourly \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
     end
 
@@ -306,15 +339,15 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
 
       it 'backup command contains all desired options' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
-        expect(content).to match(%r{\nduplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -keep 7:7 \\\n})
-        expect(content).to match(%r{\n  -exhaustive \\\n})
-        expect(content).to match(%r{\n  -t daily \\\n})
-        expect(content).to match(%r{\n  -t hourly \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r{\n  duplicacy -log -background prune \\\n})
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -keep 7:7 \\\n})
+        expect(content).to match(%r{\n    -exhaustive \\\n})
+        expect(content).to match(%r{\n    -t daily \\\n})
+        expect(content).to match(%r{\n    -t hourly \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
 
       it 'creates a cron entry for each schedule' do
@@ -343,8 +376,55 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
 
     it 'captures the exit code before running anything else' do
       is_expected.to contain_file("prune-script_#{title}").with_content(
-        %r{-threads 1 >"\$\{LOG_FILE\}" 2>&1\n\n# Notify someone about what happened\nRC="\$\?"\n},
+        %r{\n  run_prune\n  RC="\$\?"\n},
       )
+    end
+  end
+
+  context 'with the systemd scheduler' do
+    let(:facts) { { service_provider: 'systemd' } }
+    let(:params) do
+      super().merge(
+        scheduler: 'systemd',
+        schedules: {
+          'daily-prune' => { timer_entry: { on_calendar: 'daily' } },
+          'daily-prune-other' => { repo_id: 'other-repo', storage_name: 'alt', timer_entry: { on_calendar: 'weekly' } },
+        },
+        keep_ranges: [{ interval: 0, min_age: 30 }],
+      )
+    end
+
+    it { is_expected.to compile.with_all_deps }
+
+    {
+      'daily-prune' => %w[daily my-repo default],
+      'daily-prune-other' => %w[weekly other-repo alt],
+    }.each do |schedule, (on_calendar, repo_id, storage)|
+      it "creates a timer and removes the cron entry for #{schedule}" do
+        unit = "duplicacy-prune-#{title}-#{schedule}"
+        puppet_dir = '/backup/dir/.duplicacy/puppet'
+        is_expected.to contain_file("/etc/systemd/system/#{unit}.service").with_content(
+          %r{^ExecStart=/bin/bash "#{puppet_dir}/scripts/prune_#{title}.sh" "-i" "#{repo_id}" "-s" "#{storage}"$},
+        )
+        is_expected.to contain_file("/etc/systemd/system/#{unit}.timer").with_content(%r{^OnCalendar=#{on_calendar}$})
+        is_expected.to contain_duplicacy__job(unit).that_requires("File[prune-script_#{title}]")
+        is_expected.to contain_duplicacy__timer(unit).with_user('root')
+        is_expected.to contain_exec("#{unit} daemon-reload").with_refreshonly(true)
+        is_expected.to contain_service("#{unit}.timer").with(ensure: 'running', enable: true)
+        is_expected.to contain_cron("prune-cron_#{title}_#{schedule}").with_ensure('absent')
+      end
+    end
+
+    context 'when the host does not run systemd' do
+      let(:facts) { { service_provider: 'openrc' } }
+
+      it { is_expected.to compile.and_raise_error(%r{requires a host running systemd}) }
+    end
+
+    context 'with the cron scheduler and no cron entry' do
+      let(:params) { super().merge(scheduler: 'cron') }
+
+      it { is_expected.to compile.and_raise_error(%r{Schedule daily-prune missing cron entry!}) }
     end
   end
 end

@@ -10,11 +10,18 @@
 
 ### Defined types
 
+#### Public Defined types
+
 * [`duplicacy::backup`](#duplicacy--backup): Generates a script & schedules it given the specified parameters
 * [`duplicacy::filter`](#duplicacy--filter): Creates a filters file for this repository.
 * [`duplicacy::prune`](#duplicacy--prune): Generates a script & schedules it given the specified parameters
 * [`duplicacy::repository`](#duplicacy--repository): A short summary of the purpose of this defined type.
 * [`duplicacy::storage`](#duplicacy--storage): This initializes a storage backend for a particular duplicacy repository.
+
+#### Private Defined types
+
+* `duplicacy::job`: Schedules a single backup or prune job
+* `duplicacy::timer`: Runs a job from a systemd timer, catching up on missed runs
 
 ### Data types
 
@@ -26,12 +33,14 @@
 * [`Duplicacy::PruneScheduleEntry`](#Duplicacy--PruneScheduleEntry): Schedule prune jobs against this or other repos in the same storage
 * [`Duplicacy::RepositoryEntry`](#Duplicacy--RepositoryEntry): Configures a directory as a duplicacy backup repository
 * [`Duplicacy::ScheduleEntry`](#Duplicacy--ScheduleEntry): A basic alias for the cron resource type
+* [`Duplicacy::Scheduler`](#Duplicacy--Scheduler): Mechanism used to launch scheduled jobs
 * [`Duplicacy::SnapshotID`](#Duplicacy--SnapshotID): Name of the backup repository associated with this storage
 * [`Duplicacy::StorageChunkParams`](#Duplicacy--StorageChunkParams): Configure the attributes of chunks for this storage target
 * [`Duplicacy::StorageEncryption`](#Duplicacy--StorageEncryption): Configure encryption for the given storage
 * [`Duplicacy::StorageTarget`](#Duplicacy--StorageTarget): A specific backend storage for the current repository
 * [`Duplicacy::StorageTargetB2`](#Duplicacy--StorageTargetB2): Hash containing a number of details for the target system. Currently only b2 is supported by this module. * 'url' - the url to provide to the
 * [`Duplicacy::StorageTargetType`](#Duplicacy--StorageTargetType): Possible storage target types
+* [`Duplicacy::TimerEntry`](#Duplicacy--TimerEntry): Settings for a systemd timer, see systemd.timer(5) and systemd.time(7)
 
 ## Classes
 
@@ -153,7 +162,8 @@ Default value: `true`
 
 This define handles the creation of a single backup schedule for the target
 repository / storage combination. The schedule is carried out via a cron
-object and a script which is stored in the $pref_dir/puppet/scripts/
+object or systemd timer and a script which is stored in the
+$pref_dir/puppet/scripts/
 
  (https://puppet.com/docs/puppet/5.5/types/cron.html).
 
@@ -191,6 +201,21 @@ duplicacy::backup { 'my-repo_minimal':
 }
 ```
 
+##### Daily backup which catches up after the host was asleep or off
+
+```puppet
+duplicacy::backup { 'my-repo_laptop':
+  storage_name => 'default',
+  repo_path    => '/backup/dir',
+  user         => 'root',
+  scheduler    => 'systemd',
+  timer_entry  => {
+    on_calendar      => '*-*-* 20:00:00',
+    randomized_delay => '5m',
+  },
+}
+```
+
 #### Parameters
 
 The following parameters are available in the `duplicacy::backup` defined type:
@@ -199,7 +224,9 @@ The following parameters are available in the `duplicacy::backup` defined type:
 * [`repo_path`](#-duplicacy--backup--repo_path)
 * [`user`](#-duplicacy--backup--user)
 * [`pref_dir`](#-duplicacy--backup--pref_dir)
+* [`scheduler`](#-duplicacy--backup--scheduler)
 * [`cron_entry`](#-duplicacy--backup--cron_entry)
+* [`timer_entry`](#-duplicacy--backup--timer_entry)
 * [`backup_tag`](#-duplicacy--backup--backup_tag)
 * [`threads`](#-duplicacy--backup--threads)
 * [`hash_mode`](#-duplicacy--backup--hash_mode)
@@ -235,15 +262,41 @@ support alternate paths.
 
 Default value: `"${repo_path}/.duplicacy"`
 
+##### <a name="-duplicacy--backup--scheduler"></a>`scheduler`
+
+Data type: `Duplicacy::Scheduler`
+
+How the backup is launched:
+* `cron` - an entry in the user's crontab. Runs missed while the host is
+  asleep or powered off are skipped.
+* `systemd` - a systemd timer. A missed run starts once the host is back.
+
+Changing this removes whatever the other scheduler had in place.
+
+Default value: `'cron'`
+
 ##### <a name="-duplicacy--backup--cron_entry"></a>`cron_entry`
 
 Data type: `Duplicacy::ScheduleEntry`
 
+Required by the `cron` scheduler and ignored otherwise.
 This parameter is used as an argument to the cron resource type, however,
 several parameters are overridden directly. In particular, `user` and
 `command` cannot be specified via remote arguments. For more detail see the
 
 Default value: `{}`
+
+##### <a name="-duplicacy--backup--timer_entry"></a>`timer_entry`
+
+Data type: `Optional[Duplicacy::TimerEntry]`
+
+Required by the `systemd` scheduler and ignored otherwise.
+* `on_calendar` - when to run, in systemd.time(7) calendar event format
+* `randomized_delay` - optional, upper bound of a random delay added to each
+  run. Needs systemd 229 or newer.
+* `accuracy` - optional, window within which systemd may start the job
+
+Default value: `undef`
 
 ##### <a name="-duplicacy--backup--backup_tag"></a>`backup_tag`
 
@@ -352,7 +405,8 @@ Default value: `[]`
 
 This define handles the creation of a single backup schedule for the target
 repository / storage combination. The schedule is carried out via a cron
-object and a script which is stored in the $pref_dir/puppet/scripts/
+object or systemd timer and a script which is stored in the
+$pref_dir/puppet/scripts/
 
 #### Examples
 
@@ -424,6 +478,7 @@ The following parameters are available in the `duplicacy::prune` defined type:
 * [`repo_path`](#-duplicacy--prune--repo_path)
 * [`user`](#-duplicacy--prune--user)
 * [`pref_dir`](#-duplicacy--prune--pref_dir)
+* [`scheduler`](#-duplicacy--prune--scheduler)
 * [`schedules`](#-duplicacy--prune--schedules)
 * [`backup_tags`](#-duplicacy--prune--backup_tags)
 * [`keep_ranges`](#-duplicacy--prune--keep_ranges)
@@ -454,19 +509,34 @@ support alternate paths.
 
 Default value: `"${repo_path}/.duplicacy"`
 
+##### <a name="-duplicacy--prune--scheduler"></a>`scheduler`
+
+Data type: `Duplicacy::Scheduler`
+
+How the prunes are launched:
+* `cron` - an entry in the user's crontab. Runs missed while the host is
+  asleep or powered off are skipped.
+* `systemd` - a systemd timer. A missed run starts once the host is back.
+
+Changing this removes whatever the other scheduler had in place.
+
+Default value: `'cron'`
+
 ##### <a name="-duplicacy--prune--schedules"></a>`schedules`
 
 Data type: `Hash[String, Duplicacy::PruneScheduleEntry]`
 
-Each entry in this parameter has two mandatory components:
+Each entry in this parameter can contain the following:
 * `repo_id` - ID of the snapshot to be pruned. Note that this can be any
-  repository which uses the same storage backend and credentials.
-* `cron_entry` - argument to the cron resource type, however,
- several parameters are overridden directly. In particular, *user* and
- *command* cannot be specified via remote arguments. For more detail see the
- (https://puppet.com/docs/puppet/5.5/types/cron.html).
-
-Additionally, the following optional parameter can be included
+  repository which uses the same storage backend and credentials. Defaults
+  to `default_id`.
+* `cron_entry` - required by the `cron` scheduler. This is an argument to
+  the cron resource type, however, several parameters are overridden
+  directly. In particular, *user* and *command* cannot be specified via
+  remote arguments. For more detail see the
+  (https://puppet.com/docs/puppet/5.5/types/cron.html).
+* `timer_entry` - required by the `systemd` scheduler, see
+  `duplicacy::backup` for its contents.
 * `storage_name` - Name of this particular storage backend as
   referenced by duplicacy for this specific repository. Note that the
   backend named 'default' is the primary.
@@ -631,7 +701,7 @@ should not be nested.
 Data type: `String[1]`
 
 The name of the user who owns this repository for a given server. This user
-will also run the cron jobs for that system. Defaults to 'root'.
+will also run the scheduled jobs for that system. Defaults to 'root'.
 
 Default value: `'root'`
 
@@ -816,7 +886,9 @@ Alias of
 
 ```puppet
 Struct[storage_name              => String,
-  cron_entry                => Duplicacy::ScheduleEntry,
+  Optional[scheduler]       => Duplicacy::Scheduler,
+  Optional[cron_entry]      => Duplicacy::ScheduleEntry,
+  Optional[timer_entry]     => Duplicacy::TimerEntry,
   Optional[backup_tag]      => String,
   Optional[threads]         => Integer,
   Optional[hash_mode]       => Boolean,
@@ -864,6 +936,7 @@ Alias of
 
 ```puppet
 Struct[schedules                 => Hash[String, Duplicacy::PruneScheduleEntry],
+  Optional[scheduler]       => Duplicacy::Scheduler,
   Optional[exhaustive]      => Boolean,
   keep_ranges               => Array[Duplicacy::KeepRange],
   Optional[backup_tags]     => Array[String],
@@ -880,7 +953,8 @@ Alias of
 ```puppet
 Struct[Optional[repo_id]      => Duplicacy::SnapshotID,
   Optional[storage_name] => String,
-  cron_entry             => Duplicacy::ScheduleEntry]
+  Optional[cron_entry]   => Duplicacy::ScheduleEntry,
+  Optional[timer_entry]  => Duplicacy::TimerEntry]
 ```
 
 ### <a name="Duplicacy--RepositoryEntry"></a>`Duplicacy::RepositoryEntry`
@@ -913,6 +987,12 @@ Hash[String, Variant[
     Array,
   ]]
 ```
+
+### <a name="Duplicacy--Scheduler"></a>`Duplicacy::Scheduler`
+
+Mechanism used to launch scheduled jobs
+
+Alias of `Enum['cron', 'systemd']`
 
 ### <a name="Duplicacy--SnapshotID"></a>`Duplicacy::SnapshotID`
 
@@ -978,3 +1058,18 @@ Struct[url        => Duplicacy::B2Url,
 Possible storage target types
 
 Alias of `Variant[Duplicacy::StorageTargetB2]`
+
+### <a name="Duplicacy--TimerEntry"></a>`Duplicacy::TimerEntry`
+
+`retries` and `retry_delay` (seconds) control how often a job which fails with
+a runtime error is run again, and how long it waits in between.
+
+Alias of
+
+```puppet
+Struct[on_calendar                => String[1],
+  Optional[randomized_delay] => Variant[String[1], Integer[0]],
+  Optional[accuracy]         => Variant[String[1], Integer[1]],
+  Optional[retries]          => Integer[0],
+  Optional[retry_delay]      => Integer[1]]
+```

@@ -1,0 +1,29 @@
+<%- |
+  String[1] $description,
+  String[1] $user,
+  Array[String[1], 1] $command,
+  Integer[0] $retries,
+  Integer[1] $retry_delay,
+| -%>
+<%-
+  # Quote each argument and escape the characters systemd would expand
+  $arguments = $command.map |$argument| {
+    $escaped = $argument.regsubst('(["\\\\])', '\\\\\1', 'G').regsubst('([%$])', '\1\1', 'G')
+    "\"${escaped}\""
+  }
+-%>
+# This file is managed by Puppet (duplicacy module)
+[Unit]
+Description=<%= $description.regsubst('%', '%%', 'G') %>
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=<%= $user %>
+# Several missed runs can start at once, so wait for the storage lock
+Environment=DUPLICACY_LOCK_WAIT=true
+# A job started on resume from sleep can run before the network is back
+Environment=DUPLICACY_RETRIES=<%= $retries %> DUPLICACY_RETRY_DELAY=<%= $retry_delay %>
+# SELinux can stop systemd from executing a script in a home directory directly
+ExecStart=/bin/bash <%= $arguments.join(' ') %>
