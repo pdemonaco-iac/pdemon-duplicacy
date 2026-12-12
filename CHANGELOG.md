@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.1.0] - 2026-12-12
+
+
+### Bugfix
+
+- *(lock)* Stop stale lock files from blocking later jobs
+
+- *(storage)* Initialize the repository as its owner
+
+- *(repository)* Take over files left by an earlier owner
+
+- *(scripts)* Stop each job from leaking a dbus-daemon
+
+- *(schedule)* Retry timer jobs which start before the network is back
+
+
+### Feature
+
+- *(schedule)* Run backups and prunes from systemd timers
+
+
+### Other
+
+- *(release)* Push the release commit and tag together
+
+- Merge pull request #10 from pdemonaco-iac/atomic_release_push
+
+ci(release): push the release commit and tag together
+
+- Merge pull request #13 from pdemonaco-iac/systemd_timers
+
+feat: systemd timer scheduling and stale lock fix
+
+
 ## [2.0.0] - 2026-12-06
 
 
