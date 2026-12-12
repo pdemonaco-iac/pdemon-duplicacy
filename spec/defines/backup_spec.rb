@@ -117,6 +117,13 @@ acquire_backup_lock()
   echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
 }
 
+#==== Run duplicacy, its output goes to the log
+run_backup()
+{
+  duplicacy -log -background backup \
+    -threads 1 >"${LOG_FILE}" 2>&1
+}
+
 #==== Main Routine
 
 # Acquire the storage lock for this repo or abort
@@ -128,10 +135,24 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute the backup
-duplicacy -log -background backup \
-  -threads 1 >"${LOG_FILE}" 2>&1
-RC="$?"
+# Execute the backup. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_backup
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
+
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
 
 # Report the result, this also releases the lock
 exit "${RC}"
@@ -171,7 +192,7 @@ exit "${RC}"
     # Check for the mail block
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!^RC="[$][?]"
+        %r!^done
 
 # Notify someone about what happened
 MESSAGE=""
@@ -244,7 +265,7 @@ fi$!m,
     # Validate the backup command
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!duplicacy -log -background backup \\\n  -hash \\\n  -threads 8 >"[$]{LOG_FILE}" 2>&1!m,
+        %r!duplicacy -log -background backup \\\n    -hash \\\n    -threads 8 >"[$]{LOG_FILE}" 2>&1!m,
       )
     }
   end
@@ -269,7 +290,7 @@ fi$!m,
     # Validate the backup command
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!duplicacy -log -background backup \\\n  -limit-rate 512 \\\n  -threads 6 >"[$]{LOG_FILE}" 2>&1!m,
+        %r!duplicacy -log -background backup \\\n    -limit-rate 512 \\\n    -threads 6 >"[$]{LOG_FILE}" 2>&1!m,
       )
     }
   end
@@ -294,7 +315,7 @@ fi$!m,
     # Validate the backup command
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!duplicacy -log -background backup \\\n  -t daily-0000 \\\n  -threads 4 >"[$]{LOG_FILE}" 2>&1!m,
+        %r!duplicacy -log -background backup \\\n    -t daily-0000 \\\n    -threads 4 >"[$]{LOG_FILE}" 2>&1!m,
       )
     }
   end
@@ -321,7 +342,7 @@ fi$!m,
     # Validate the backup command
     it {
       is_expected.to contain_file('backup-script_my-repo_default_daily-0130').with_content(
-        %r!duplicacy -log -background backup \\\n  -hash \\\n  -limit-rate 1024 \\\n  -storage other_bucket \\\n  -t daily-0000 \\\n  -threads 4 >"[$]{LOG_FILE}" 2>&1!m,
+        %r!duplicacy -log -background backup \\\n    -hash \\\n    -limit-rate 1024 \\\n    -storage other_bucket \\\n    -t daily-0000 \\\n    -threads 4 >"[$]{LOG_FILE}" 2>&1!m,
       )
     }
   end
@@ -355,6 +376,8 @@ fi$!m,
         User=batman
         # Several missed runs can start at once, so wait for the storage lock
         Environment=DUPLICACY_LOCK_WAIT=true
+        # A job started on resume from sleep can run before the network is back
+        Environment=DUPLICACY_RETRIES=3 DUPLICACY_RETRY_DELAY=60
         # SELinux can stop systemd from executing a script in a home directory directly
         ExecStart=/bin/bash "/backup/dir/.duplicacy/puppet/scripts/backup_my-repo_default_daily-0130.sh"
       UNIT
@@ -396,6 +419,12 @@ fi$!m,
       let(:timer_entry) { super().merge('randomized_delay' => '5m', 'accuracy' => 1) }
 
       it { is_expected.to contain_file("/etc/systemd/system/#{unit}.timer").with_content(%r{^RandomizedDelaySec=5m\nAccuracySec=1$}) }
+    end
+
+    context 'with retry settings' do
+      let(:timer_entry) { super().merge('retries' => 0, 'retry_delay' => 15) }
+
+      it { is_expected.to contain_file("/etc/systemd/system/#{unit}.service").with_content(%r{^Environment=DUPLICACY_RETRIES=0 DUPLICACY_RETRY_DELAY=15$}) }
     end
 
     context 'with special characters in the path and title' do

@@ -40,6 +40,8 @@ define duplicacy::timer (
       'description' => $name,
       'user'        => $user,
       'command'     => $command,
+      'retries'     => $timer_entry['retries'].lest || { 3 },
+      'retry_delay' => $timer_entry['retry_delay'].lest || { 60 },
     }
     $timer_arguments = {
       'description' => $name,

@@ -155,6 +155,16 @@ function parse_arguments()
   LOG_FILE="${LOG_DIR}/${JOB_NAME}_${TIMESTAMP}.log"
 }
 
+#==== Run duplicacy, its output goes to the log
+run_prune()
+{
+  duplicacy -log -background prune \
+    -id "${REPO_ID}" \
+    -storage "${STORAGE_NAME}" \
+    -keep 0:30 \
+    -threads 2 >"${LOG_FILE}" 2>&1
+}
+
 #==== Main Routine
 
 # Record the parameters
@@ -170,13 +180,24 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute
-duplicacy -log -background prune \
-  -id "${REPO_ID}" \
-  -storage "${STORAGE_NAME}" \
-  -keep 0:30 \
-  -threads 2 >"${LOG_FILE}" 2>&1
-RC="$?"
+# Execute the prune. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_prune
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
+
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
 
 # Report the result, this also releases the lock
 exit "${RC}"
@@ -197,7 +218,7 @@ exit "${RC}"
       # Check for the mail block
       it 'adds the mail block' do
         is_expected.to contain_file("prune-script_#{title}").with_content(
-          %r!^RC="[$][?]"
+          %r!^done
 
 # Notify someone about what happened
 LOG_PARSER="[$]{SCRIPT_DIR}/log_summary.sh"
@@ -250,11 +271,11 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
       it 'must contain the exhaustive statement' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
         expect(content).to match(%r{duplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -exhaustive \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -exhaustive \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
     end
 
@@ -273,12 +294,12 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
       it 'must contain both provided tag options' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
         expect(content).to match(%r{duplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -t daily \\\n})
-        expect(content).to match(%r{\n  -t hourly \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -t daily \\\n})
+        expect(content).to match(%r{\n    -t hourly \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
     end
 
@@ -318,15 +339,15 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
 
       it 'backup command contains all desired options' do
         content = catalogue.resource('file', "prune-script_#{title}").send(:parameters)[:content]
-        expect(content).to match(%r{\nduplicacy -log -background prune \\\n})
-        expect(content).to match(%r!\n  -id "[$]{REPO_ID}" \\\n!)
-        expect(content).to match(%r!\n  -storage "[$]{STORAGE_NAME}" \\\n!)
-        expect(content).to match(%r{\n  -keep 0:30 \\\n})
-        expect(content).to match(%r{\n  -keep 7:7 \\\n})
-        expect(content).to match(%r{\n  -exhaustive \\\n})
-        expect(content).to match(%r{\n  -t daily \\\n})
-        expect(content).to match(%r{\n  -t hourly \\\n})
-        expect(content).to match(%r!\n  -threads 2 >"[$]{LOG_FILE}" 2>&1!)
+        expect(content).to match(%r{\n  duplicacy -log -background prune \\\n})
+        expect(content).to match(%r!\n    -id "[$]{REPO_ID}" \\\n!)
+        expect(content).to match(%r!\n    -storage "[$]{STORAGE_NAME}" \\\n!)
+        expect(content).to match(%r{\n    -keep 0:30 \\\n})
+        expect(content).to match(%r{\n    -keep 7:7 \\\n})
+        expect(content).to match(%r{\n    -exhaustive \\\n})
+        expect(content).to match(%r{\n    -t daily \\\n})
+        expect(content).to match(%r{\n    -t hourly \\\n})
+        expect(content).to match(%r!\n    -threads 2 >"[$]{LOG_FILE}" 2>&1!)
       end
 
       it 'creates a cron entry for each schedule' do
@@ -355,7 +376,7 @@ echo "[$]{MESSAGE}" [|] mutt -s "Duplicacy [$]{JOB_NAME} - [$]{STATUS}" user@exa
 
     it 'captures the exit code before running anything else' do
       is_expected.to contain_file("prune-script_#{title}").with_content(
-        %r{-threads 1 >"\$\{LOG_FILE\}" 2>&1\nRC="\$\?"\n},
+        %r{\n  run_prune\n  RC="\$\?"\n},
       )
     end
   end

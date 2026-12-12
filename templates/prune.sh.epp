@@ -84,6 +84,26 @@ function parse_arguments()
   LOG_FILE="${LOG_DIR}/${JOB_NAME}_${TIMESTAMP}.log"
 }
 
+#==== Run duplicacy, its output goes to the log
+run_prune()
+{
+  duplicacy -log -background prune \
+    -id "${REPO_ID}" \
+    -storage "${STORAGE_NAME}" \
+<% $keep_ranges.each | $entry | { -%>
+    -keep <%= $entry['interval'] %>:<%= $entry['min_age'] %> \
+<% }
+if $exhaustive { -%>
+    -exhaustive \
+<% } -%>
+<% if $backup_tags and $backup_tags.length > 0 { 
+  $backup_tags.each | $tag_name | { -%>
+    -t <%= $tag_name %> \
+<% }
+} -%>
+    -threads <%= $threads %> >"${LOG_FILE}" 2>&1
+}
+
 #==== Main Routine
 
 # Record the parameters
@@ -99,23 +119,24 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute
-duplicacy -log -background prune \
-  -id "${REPO_ID}" \
-  -storage "${STORAGE_NAME}" \
-<% $keep_ranges.each | $entry | { -%>
-  -keep <%= $entry['interval'] %>:<%= $entry['min_age'] %> \
-<% }
-if $exhaustive { -%>
-  -exhaustive \
-<% } -%>
-<% if $backup_tags and $backup_tags.length > 0 { 
-  $backup_tags.each | $tag_name | { -%>
-  -t <%= $tag_name %> \
-<% }
-} -%>
-  -threads <%= $threads %> >"${LOG_FILE}" 2>&1
-RC="$?"
+# Execute the prune. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_prune
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
+
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
 <% if $email_recipient { -%>
 
 # Notify someone about what happened

@@ -199,7 +199,7 @@ Cron skips a job if the machine is asleep or powered off at the scheduled time. 
 ```
 
 * `on_calendar` uses the [systemd.time](https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html) calendar event format. Check an expression with `systemd-analyze calendar '<expression>'`.
-* Jobs wait for the network at boot, but not after resuming from suspend. A `randomized_delay` makes it likely, though not certain, that the network is back first. It needs systemd 229 or newer, so RHEL 7 ignores it.
+* Jobs wait for the network at boot, but not after resuming from suspend, so a job which catches up on resume can start before the network is back. A job which fails with a runtime error is run again up to `retries` times (default `3`), `retry_delay` seconds apart (default `60`). The log of each failed attempt is kept with an `_attempt<n>` suffix. A `randomized_delay` also helps; it needs systemd 229 or newer, so RHEL 7 ignores it.
 * Timer jobs wait while another job for the same repository and storage is running. Cron jobs abort instead.
 * Changing `scheduler` in either direction removes the old crontab entry or timer. Deleting a schedule from the configuration doesn't: remove its crontab entry or units by hand.
 

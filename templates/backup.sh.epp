@@ -51,6 +51,25 @@ acquire_backup_lock()
   echo "${JOB_NAME}: $$" > "${LOCK_FILE}"
 }
 
+#==== Run duplicacy, its output goes to the log
+run_backup()
+{
+  duplicacy -log -background backup \
+<% if $hash_mode { -%>
+    -hash \
+<% } -%>
+<% if $limit_rate { -%>
+    -limit-rate <%= $limit_rate %> \
+<% } -%>
+<% if $storage_name != 'default' { -%>
+    -storage <%= $storage_name %> \
+<% } -%>
+<% if $backup_tag { -%>
+    -t <%= $backup_tag %> \
+<% } -%>
+    -threads <%= $threads %> >"${LOG_FILE}" 2>&1
+}
+
 #==== Main Routine
 
 # Acquire the storage lock for this repo or abort
@@ -62,22 +81,24 @@ acquire_backup_lock
 # Move to the root of the repository
 cd "${REPO_DIR}" || exit 1
 
-# Execute the backup
-duplicacy -log -background backup \
-<% if $hash_mode { -%>
-  -hash \
-<% } -%>
-<% if $limit_rate { -%>
-  -limit-rate <%= $limit_rate %> \
-<% } -%>
-<% if $storage_name != 'default' { -%>
-  -storage <%= $storage_name %> \
-<% } -%>
-<% if $backup_tag { -%>
-  -t <%= $backup_tag %> \
-<% } -%>
-  -threads <%= $threads %> >"${LOG_FILE}" 2>&1
-RC="$?"
+# Execute the backup. Timer jobs retry runtime errors, a job which starts right
+# after a resume from sleep can run before the network is back.
+ATTEMPT=1
+while :
+do
+  run_backup
+  RC="$?"
+  if [ "${RC}" -lt 100 ] || [ "${ATTEMPT}" -gt "${DUPLICACY_RETRIES:-0}" ]
+  then
+    break
+  fi
+
+  # Keep the log of the failed attempt
+  mv "${LOG_FILE}" "${LOG_FILE%.log}_attempt${ATTEMPT}.log"
+  echo "${JOB_NAME}: attempt ${ATTEMPT} failed (${RC}), retrying in ${DUPLICACY_RETRY_DELAY:-60}s" >&2
+  sleep "${DUPLICACY_RETRY_DELAY:-60}"
+  ATTEMPT=$((ATTEMPT + 1))
+done
 <% if $email_recipient { -%>
 
 # Notify someone about what happened
